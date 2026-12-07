@@ -1,0 +1,57 @@
+#!/bin/sh
+# driver-guard - catch DKMS drivers (NVIDIA, xone, ...) that did not build for a new kernel,
+# BEFORE you reboot into it, and check the GPU again after every boot.
+#
+#   driver-guard kernel VERSION   run by /etc/kernel/postinst.d after a kernel install: (re)builds the
+#                                 DKMS modules for VERSION and warns if one is missing -> "don't reboot yet"
+#   driver-guard boot             run by driver-guard.service after boot: GPU answers? nouveau stayed off?
+#                                 modules present? If not: one `dkms autoinstall` try, then a warning.
+#
+# It only rebuilds DKMS modules and sends a message. It never reboots and never removes anything.
+# Settings: /etc/default/driver-guard (see driver-guard.conf.example).
+CONF=/etc/default/driver-guard
+MODULES="nvidia"            # DKMS module names to check
+CHECK_NVIDIA=1              # 1 = after boot, nvidia-smi must work and nouveau must not be loaded
+NTFY_URL=""                 # e.g. https://ntfy.sh/my-secret-topic (empty = only the system log)
+NTFY_USER=""; NTFY_PASS=""; NTFY_TOKEN=""
+BOOT_DELAY=${BOOT_DELAY:-90}             # seconds to wait after boot before checking
+[ -r "$CONF" ] && . "$CONF"
+HOST=$(hostname)
+
+warn() {
+  logger -t driver-guard "$1"; echo "driver-guard: $1" >&2
+  [ -n "$NTFY_URL" ] || return 0
+  if [ -n "$NTFY_TOKEN" ]; then auth="Authorization: Bearer $NTFY_TOKEN"
+  elif [ -n "$NTFY_USER" ]; then auth="Authorization: Basic $(printf '%s:%s' "$NTFY_USER" "$NTFY_PASS" | base64 -w0)"
+  else auth="X-No-Auth: 1"; fi
+  curl -s -m 10 -H "$auth" -H "Title: Drivers on $HOST" -H "Tags: warning" -d "$1" "$NTFY_URL" >/dev/null || true
+}
+built() { dkms status -m "$1" -k "$2" 2>/dev/null | grep -q installed; }
+present() { modinfo -k "$2" "$1" >/dev/null 2>&1 || built "$1" "$2"; }
+
+case "$1" in
+kernel)
+  K="$2"; [ -n "$K" ] || exit 0
+  dkms autoinstall -k "$K" >/dev/null 2>&1
+  bad=""; for m in $MODULES; do built "$m" "$K" || bad="$bad $m"; done
+  [ -n "$bad" ] && warn "Kernel $K is installed, but these DKMS drivers did not build for it:$bad. Don't reboot into it yet - fix the build first (dkms autoinstall -k $K)."
+  exit 0 ;;
+boot)
+  sleep "$BOOT_DELAY"
+  check() {
+    probs=""
+    if [ "$CHECK_NVIDIA" = 1 ]; then
+      nvidia-smi -L >/dev/null 2>&1 || probs="$probs nvidia-smi-fails"
+      lsmod | grep -q '^nouveau' && probs="$probs nouveau-took-the-GPU"
+    fi
+    for m in $MODULES; do present "$m" "$(uname -r)" || probs="$probs $m-missing"; done
+  }
+  check
+  if [ -n "$probs" ]; then
+    dkms autoinstall >/dev/null 2>&1; [ "$CHECK_NVIDIA" = 1 ] && modprobe nvidia 2>/dev/null
+    check
+    [ -n "$probs" ] && warn "After boot (kernel $(uname -r)):$probs. One automatic DKMS rebuild did not help."
+  fi
+  exit 0 ;;
+*) echo "usage: driver-guard kernel VERSION | driver-guard boot" >&2; exit 2 ;;
+esac

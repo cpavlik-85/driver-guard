@@ -1,0 +1,3 @@
+#!/bin/sh
+# /etc/kernel/postinst.d/zz-driver-guard - runs after every kernel install (zz = after dkms)
+exec /usr/local/sbin/driver-guard kernel "$1"

@@ -1,0 +1,11 @@
+[Unit]
+Description=driver-guard: check DKMS/GPU drivers after boot (warns only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/driver-guard boot
+
+[Install]
+WantedBy=multi-user.target

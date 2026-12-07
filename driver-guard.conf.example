@@ -1,0 +1,6 @@
+# /etc/default/driver-guard
+MODULES="nvidia"            # space-separated DKMS module names, e.g. "nvidia xone"
+CHECK_NVIDIA=1
+NTFY_URL=""                 # https://ntfy.sh/<your-topic> or your own ntfy server; empty = system log only
+NTFY_TOKEN=""               # or NTFY_USER / NTFY_PASS
+BOOT_DELAY=90
